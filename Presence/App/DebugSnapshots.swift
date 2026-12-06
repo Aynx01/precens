@@ -75,6 +75,18 @@ enum DebugSnapshots {
         await render(PrivacyOverlayView(style: .solid, title: "Screen hidden", reason: PrivacyModeSource.manual.description,
                                         isLocked: true, onDismiss: {}),
                      model: makeModel(onboarded: true), size: CGSize(width: 1000, height: 620), name: "31-overlay-solid")
+        let ended = AppModel(
+            settings: SettingsStore(defaults: UserDefaults(suiteName: "PresenceSnapshots.\(UUID().uuidString)")!),
+            cameraPermission: CameraPermissionManager(statusProvider: { .authorized }),
+            detector: ScriptedFaceDetector(),
+            beta: BetaPolicy(expiresAt: .now.addingTimeInterval(-60)))
+        await render(BetaEndedView(), model: ended, size: CGSize(width: 1000, height: 620), name: "40-beta-ended")
+        let beta = AppModel(
+            settings: SettingsStore(defaults: UserDefaults(suiteName: "PresenceSnapshots.\(UUID().uuidString)")!),
+            cameraPermission: CameraPermissionManager(statusProvider: { .authorized }),
+            detector: ScriptedFaceDetector(),
+            beta: BetaPolicy(expiresAt: .now.addingTimeInterval(86_400 * 15)))
+        await render(Sidebar(selection: .constant(.dashboard)), model: beta, size: CGSize(width: 240, height: 620), name: "41-sidebar-beta")
         NSApp.terminate(nil)
     }
 

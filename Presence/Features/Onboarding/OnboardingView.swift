@@ -132,7 +132,7 @@ struct OnboardingView: View {
             await cameraTest.stop()
             model.settings.value.hasCompletedOnboarding = true
             if start, model.cameraPermission.permission == .authorized {
-                await model.monitor.start()
+                await model.startMonitoring()
             }
         }
     }

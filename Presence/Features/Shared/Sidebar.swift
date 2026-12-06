@@ -163,6 +163,8 @@ private struct SidebarRow: View {
 
 /// The product's promise, under the sections.
 private struct TaglineCard: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Image(systemName: "sparkle")
@@ -174,6 +176,13 @@ private struct TaglineCard: View {
             Text("Detection runs only on this Mac.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
+            if let end = model.beta.formattedEndDate {
+                let days = model.beta.daysRemaining(at: .now) ?? 0
+                Text(days <= 3 ? "Beta ends \(end) (\(days) \(days == 1 ? "day" : "days") left)" : "Beta · ends \(end)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(days <= 3 ? Theme.Palette.attention : Theme.Palette.accent)
+                    .padding(.top, 2)
+            }
         }
         .padding(Theme.Spacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)

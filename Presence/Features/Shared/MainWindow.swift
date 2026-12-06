@@ -4,8 +4,17 @@ struct MainWindow: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        if model.betaExpired {
+            BetaEndedView()
+                .frame(minWidth: 820, minHeight: 560)
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
         @Bindable var model = model
-        NavigationSplitView {
+        return NavigationSplitView {
             Sidebar(selection: $model.selection)
                 .navigationSplitViewColumnWidth(min: 210, ideal: 232, max: 280)
         } detail: {

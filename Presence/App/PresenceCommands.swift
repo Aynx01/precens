@@ -24,6 +24,7 @@ struct PresenceCommands: Commands {
                 Task { await model.toggleMonitoring() }
             }
             .keyboardShortcut("m", modifiers: [.command, .shift])
+            .disabled(model.betaExpired && !model.isMonitoring)
 
             Button(model.privacyMode.isActive ? "Show Screen…" : "Hide Screen Now") {
                 model.privacyMode.toggle()

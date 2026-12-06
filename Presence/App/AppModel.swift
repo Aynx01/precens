@@ -18,12 +18,17 @@ final class AppModel {
     let privacyMode: PrivacyModeController
     let notifier: NotificationManager
     let automation: AutomationController
+    let beta: BetaPolicy
+    /// The beta's end date has passed: monitoring is off and can't be turned on.
+    private(set) var betaExpired = false
 
     var selection: SidebarItem? = .dashboard
 
     var privacyModeActive: Bool { privacyMode.isActive }
 
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var betaTimer: Timer?
+    @ObservationIgnored private let now: @MainActor () -> Date
 
     init(
         settings: SettingsStore = SettingsStore(),
@@ -36,8 +41,12 @@ final class AppModel {
         eventStore: EventPersisting? = nil,
         detector: FaceDetectionProvider? = nil,
         overlayPresenter: PrivacyOverlayPresenting? = nil,
-        authenticator: UserAuthenticating? = nil
+        authenticator: UserAuthenticating? = nil,
+        beta: BetaPolicy = BetaPolicy(),
+        now: @escaping @MainActor () -> Date = { .now }
     ) {
+        self.beta = beta
+        self.now = now
         self.settings = settings
         self.cameraPermission = cameraPermission
         self.cameras = cameras
@@ -66,7 +75,22 @@ final class AppModel {
         self.notifier = notifier
         self.automation = AutomationController(rules: rules, privacyMode: privacyMode, notifier: notifier)
         connectServices()
+        checkBeta()
+        if beta.isBeta {
+            betaTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.checkBeta() }
+            }
+        }
         Task { await notifications.refresh() }
+    }
+
+    /// Ends the beta once its date has passed: turns monitoring off for good.
+    func checkBeta() {
+        guard !betaExpired, beta.isExpired(at: now()) else { return }
+        betaExpired = true
+        if monitor.isRequested {
+            Task { await monitor.stop() }
+        }
     }
 
     private func connectServices() {
@@ -100,7 +124,10 @@ final class AppModel {
         let center = NotificationCenter.default
         // Permissions can change in System Settings while Presence runs; re-read them on return.
         observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshSystemState() }
+            MainActor.assumeIsolated {
+                self?.checkBeta()
+                self?.refreshSystemState()
+            }
         })
         let workspace = NSWorkspace.shared.notificationCenter
         observers.append(workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
@@ -144,8 +171,15 @@ final class AppModel {
         if monitor.isRequested {
             await monitor.stop()
         } else {
-            await monitor.start()
+            await startMonitoring()
         }
+    }
+
+    /// Turns protection on, unless the beta has ended.
+    func startMonitoring() async {
+        checkBeta()
+        guard !betaExpired else { return }
+        await monitor.start()
     }
 
     /// The single state the dashboard, menu bar and sidebar display.

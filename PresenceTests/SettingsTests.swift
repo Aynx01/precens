@@ -97,3 +97,74 @@ struct SettingsStoreTests {
         #expect(store.value.hasCompletedOnboarding)
     }
 }
+
+// MARK: - Beta end date
+
+@MainActor
+struct BetaPolicyTests {
+    private let end = Date(timeIntervalSince1970: 2_000_000_000)
+
+    private static func freshDefaults() -> UserDefaults {
+        UserDefaults(suiteName: "PresenceBetaTests.\(UUID().uuidString)")!
+    }
+
+    @Test func buildsWithoutAnEndDateNeverExpire() {
+        let policy = BetaPolicy(expiresAt: nil)
+        #expect(!policy.isBeta)
+        #expect(!policy.isExpired(at: .distantFuture))
+    }
+
+    @Test func expiresAtTheEndDate() {
+        let policy = BetaPolicy(expiresAt: end)
+        #expect(!policy.isExpired(at: end.addingTimeInterval(-1)))
+        #expect(policy.isExpired(at: end))
+        #expect(policy.daysRemaining(at: end.addingTimeInterval(-86_400 * 14.5)) == 15)
+        #expect(policy.daysRemaining(at: end.addingTimeInterval(-60)) == 1)
+        #expect(policy.daysRemaining(at: end.addingTimeInterval(60)) == 0)
+    }
+
+    @Test func readsTheDateTheBuildScriptWrites() {
+        #expect(BetaPolicy.parse("2026-12-21T10:30:00Z") != nil)
+        #expect(BetaPolicy.parse("soon") == nil)
+    }
+
+    @Test func anEndedBetaWontStartTheCamera() async {
+        let model = AppModel(
+            settings: SettingsStore(defaults: Self.freshDefaults()),
+            cameraPermission: CameraPermissionManager(statusProvider: { .authorized }),
+            notifications: NotificationPermissionManager(authorizer: .stub(.denied)),
+            rules: RuleStore(defaults: Self.freshDefaults()),
+            detector: MockFaceDetector(),
+            overlayPresenter: FakeOverlayPresenter(),
+            authenticator: FakeAuthenticator(),
+            beta: BetaPolicy(expiresAt: end),
+            now: { [end] in end.addingTimeInterval(1) }
+        )
+        #expect(model.betaExpired)
+        await model.toggleMonitoring()
+        #expect(!model.isMonitoring)
+        #expect(!model.monitor.isCameraActive)
+    }
+
+    @Test func monitoringStopsWhenTheBetaEndsWhileRunning() async {
+        var clock = end.addingTimeInterval(-10)
+        let model = AppModel(
+            settings: SettingsStore(defaults: Self.freshDefaults()),
+            cameraPermission: CameraPermissionManager(statusProvider: { .authorized }),
+            notifications: NotificationPermissionManager(authorizer: .stub(.denied)),
+            rules: RuleStore(defaults: Self.freshDefaults()),
+            detector: MockFaceDetector(),
+            overlayPresenter: FakeOverlayPresenter(),
+            authenticator: FakeAuthenticator(),
+            beta: BetaPolicy(expiresAt: end),
+            now: { clock }
+        )
+        await model.toggleMonitoring()
+        #expect(model.isMonitoring)
+        clock = end.addingTimeInterval(1)
+        model.checkBeta()
+        for _ in 0..<200 { await Task.yield() }
+        #expect(model.betaExpired)
+        #expect(!model.isMonitoring)
+    }
+}

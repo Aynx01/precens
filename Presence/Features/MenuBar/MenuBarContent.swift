@@ -18,7 +18,7 @@ struct MenuBarContent: View {
 
     var body: some View {
         let presentation = model.presenceState.presentation
-        Text(presentation.eyebrow)
+        Text(model.betaExpired ? "This beta has ended" : presentation.eyebrow)
         if let camera = model.activeCamera, model.monitor.isCameraActive {
             Text("Using \(camera.name)")
         }
@@ -28,7 +28,7 @@ struct MenuBarContent: View {
         Button(model.isMonitoring ? "Turn Off Protection" : "Turn On Protection") {
             Task { await model.toggleMonitoring() }
         }
-        .disabled(!model.isMonitoring && (!model.monitor.canStart || model.cameraPermission.permission == .denied || model.cameraPermission.permission == .restricted))
+        .disabled(!model.isMonitoring && (model.betaExpired || !model.monitor.canStart || model.cameraPermission.permission == .denied || model.cameraPermission.permission == .restricted))
         Button(model.privacyMode.isActive ? "Show Screen…" : "Hide Screen Now") {
             model.privacyMode.toggle()
         }

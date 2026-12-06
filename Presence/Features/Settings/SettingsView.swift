@@ -279,6 +279,8 @@ private struct PrivacyPoint: View {
 // MARK: - About
 
 struct AboutSettingsTab: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
         VStack(spacing: Theme.Spacing.m) {
             LogoMark(size: 64)
@@ -294,6 +296,11 @@ struct AboutSettingsTab: View {
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.tertiary)
                     .textSelection(.enabled)
+                if let end = model.beta.formattedEndDate {
+                    Text("Beta build · works until \(end)")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(Theme.Palette.attention)
+                }
             }
             HStack(spacing: Theme.Spacing.l) {
                 Link("Website", destination: AppInfo.websiteURL)
