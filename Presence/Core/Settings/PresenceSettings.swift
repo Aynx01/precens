@@ -132,6 +132,9 @@ struct PresenceSettings: Codable, Equatable, Sendable {
     /// `nil` means "use the built-in camera, or the first available one".
     var selectedCameraID: String?
     var reduceFrequencyOnBattery = true
+    /// Once the owner's face is set up, only the owner counts as "at the Mac":
+    /// anyone else on their own is treated as the owner being away.
+    var recognizeOwner = true
 
     // Screen cover
     /// Hide the screen every time protection is on and nobody is at the Mac. On by
@@ -173,6 +176,7 @@ struct PresenceSettings: Codable, Equatable, Sendable {
         confirmationDuration = c.lenient(.confirmationDuration) ?? confirmationDuration
         selectedCameraID = c.lenient(.selectedCameraID) ?? selectedCameraID
         reduceFrequencyOnBattery = c.lenient(.reduceFrequencyOnBattery) ?? reduceFrequencyOnBattery
+        recognizeOwner = c.lenient(.recognizeOwner) ?? recognizeOwner
         coverScreenWhenAway = c.lenient(.coverScreenWhenAway) ?? coverScreenWhenAway
         lockCoverWhenAway = c.lenient(.lockCoverWhenAway) ?? lockCoverWhenAway
         overlayStyle = c.lenient(.overlayStyle) ?? overlayStyle

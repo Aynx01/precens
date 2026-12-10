@@ -23,9 +23,9 @@ struct MainWindow: View {
                 .background(Theme.Palette.canvas)
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
-                        let presentation = model.presenceState.presentation
-                        StatusCapsule(tone: presentation.tone, text: presentation.eyebrow, pulsing: model.monitor.isCameraActive)
+                        ToolbarStatus()
                     }
+                    .ownBackground()
                 }
         }
         .frame(minWidth: 820, minHeight: 560)
@@ -52,7 +52,7 @@ struct MainWindow: View {
 
     private static var isSelfTest: Bool {
         #if DEBUG
-        DetectorSelfTest.isRequested || DebugSnapshots.isRequested
+        DetectorSelfTest.isRequested || DebugSnapshots.isRequested || FaceRecognitionSelfTest.isRequested
         #else
         false
         #endif

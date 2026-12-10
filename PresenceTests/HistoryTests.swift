@@ -106,12 +106,12 @@ struct OnboardingFlowTests {
         #expect(OnboardingStep.allCases.map(\.rawValue) == Array(0..<6))
         #expect(OnboardingStep.welcome.previous == nil)
         #expect(OnboardingStep.finish.next == nil)
-        #expect(OnboardingStep.permission.next == .cameraTest)
+        #expect(OnboardingStep.permission.next == .faceSetup)
     }
 
     @Test func permissionIsExplainedBeforeItIsRequested() {
         #expect(OnboardingStep.howItWorks.rawValue < OnboardingStep.permission.rawValue)
-        #expect(OnboardingStep.permission.rawValue < OnboardingStep.cameraTest.rawValue)
+        #expect(OnboardingStep.permission.rawValue < OnboardingStep.faceSetup.rawValue)
     }
 }
 

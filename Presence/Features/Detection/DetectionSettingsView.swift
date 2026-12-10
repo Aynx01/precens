@@ -10,6 +10,8 @@ struct DetectionSettingsView: View {
 /// The Detection page's content (also used by the debug snapshot renderer).
 struct DetectionContent: View {
     @Environment(AppModel.self) private var model
+    @State private var scanning = false
+    @State private var confirmingDelete = false
 
     var body: some View {
         @Bindable var settings = model.settings
@@ -48,6 +50,35 @@ struct DetectionContent: View {
                 .labelsHidden()
                 .frame(width: 240)
             }
+        }
+
+        SectionCard(symbol: "faceid", title: "Your face",
+                    footer: "Your face is kept on this Mac as a set of numbers, never as a photo. It isn't uploaded or backed up.") {
+            SwitchRow(title: "Recognise me",
+                      detail: model.ownerFace.isEnrolled
+                        ? "Only you count as being at your Mac. If someone else is in view without you, Presence acts as if you've left."
+                        : "Set up your face first.",
+                      isOn: $settings.value.recognizeOwner)
+                .disabled(!model.ownerFace.isEnrolled || !settings.value.presenceDetectionEnabled)
+            RowDivider()
+            SettingRow(title: "Face data",
+                       detail: model.ownerFace.isEnrolled ? "Set up." : "Not set up.") {
+                HStack(spacing: Theme.Spacing.s) {
+                    if model.ownerFace.isEnrolled {
+                        Button("Delete…", role: .destructive) { confirmingDelete = true }
+                            .buttonStyle(.pill)
+                    }
+                    Button(model.ownerFace.isEnrolled ? "Scan Again…" : "Set Up…") { scanning = true }
+                        .buttonStyle(model.ownerFace.isEnrolled ? .pill : .pillProminent)
+                        .disabled(model.cameraPermission.permission != .authorized)
+                }
+            }
+        }
+        .sheet(isPresented: $scanning) { FaceScanSheet() }
+        .confirmationDialog("Delete your face data?", isPresented: $confirmingDelete) {
+            Button("Delete", role: .destructive) { model.ownerFace.delete() }
+        } message: {
+            Text("Presence will go back to counting faces and won't be able to tell you from other people.")
         }
 
         SectionCard(symbol: "timer", title: "Timing") {
@@ -155,5 +186,32 @@ struct CameraPicker: View {
         } else {
             "Automatic"
         }
+    }
+}
+
+/// Sets up or replaces the owner's face from Detection settings.
+private struct FaceScanSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var session = FaceEnrollmentSession()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.l) {
+            Text("Set up your face")
+                .font(.system(size: 20, weight: .bold))
+            FaceScanView(session: session, diameter: 160)
+            HStack {
+                Spacer()
+                Button("Done") {
+                    Task { await session.stop() }
+                    dismiss()
+                }
+                .buttonStyle(.pill(.prominent))
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(28)
+        .frame(width: 560)
+        .tint(Theme.Palette.accent)
+        .onDisappear { Task { await session.stop() } }
     }
 }

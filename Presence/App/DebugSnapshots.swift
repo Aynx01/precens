@@ -32,6 +32,18 @@ enum DebugSnapshots {
             let idle = makeModel(onboarded: true)
             await render(MainWindow(), model: idle, size: CGSize(width: 1000, height: 660), name: "01-dashboard-idle-\(suffix)")
 
+            let present = makeModel(onboarded: true)
+            await driveToPresent(present)
+            await render(DashboardContent().frame(maxHeight: .infinity, alignment: .top).background(Theme.Palette.canvas),
+                         model: present, size: CGSize(width: 860, height: 820), name: "50-dashboard-content-present-\(suffix)")
+            await render(PageColumn { PrivacyModeContent() }.frame(maxHeight: .infinity, alignment: .top).background(Theme.Palette.canvas),
+                         model: present, size: CGSize(width: 860, height: 980), name: "51-privacymode-present-\(suffix)")
+            await render(SidebarSnapshot(), model: present, size: CGSize(width: 232, height: 660), name: "52-sidebar-present-\(suffix)")
+            let away = makeModel(onboarded: true)
+            await driveToAway(away)
+            await render(DashboardContent().frame(maxHeight: .infinity, alignment: .top).background(Theme.Palette.canvas),
+                         model: away, size: CGSize(width: 860, height: 820), name: "53-dashboard-content-away-\(suffix)")
+
             let active = makeModel(onboarded: true)
             await driveToAdditionalPerson(active)
             await render(MainWindow(), model: active, size: CGSize(width: 1000, height: 660), name: "02-dashboard-active-\(suffix)")
@@ -47,7 +59,7 @@ enum DebugSnapshots {
             ]
             for (name, page) in pages {
                 await render(page.frame(maxHeight: .infinity, alignment: .top).background(Theme.Palette.canvas),
-                             model: active, size: CGSize(width: 860, height: name == "rules" ? 1500 : 980),
+                             model: active, size: CGSize(width: 860, height: name == "rules" ? 1500 : (name == "detection" ? 1200 : 980)),
                              name: "03b-\(name)-\(suffix)")
             }
             await render(SidebarSnapshot(), model: active, size: CGSize(width: 232, height: 660), name: "00-sidebar-\(suffix)")
@@ -55,6 +67,11 @@ enum DebugSnapshots {
                 active.selection = item
                 await render(MainWindow(), model: active, size: CGSize(width: 1000, height: 660), name: "0\(index + 3)-\(item.rawValue)-\(suffix)")
             }
+
+            let enrolled = makeModel(onboarded: true)
+            enrolled.ownerFace.save([[1, 0], [0, 1]])
+            await render(PageColumn { DetectionContent() }.frame(maxHeight: .infinity, alignment: .top).background(Theme.Palette.canvas),
+                         model: enrolled, size: CGSize(width: 860, height: 1200), name: "03c-detection-face-set-up-\(suffix)")
 
             for step in OnboardingStep.allCases {
                 await render(OnboardingView(initialStep: step), model: idle, size: CGSize(width: 640, height: 560),
@@ -75,6 +92,9 @@ enum DebugSnapshots {
         await render(PrivacyOverlayView(style: .solid, title: "Screen hidden", reason: PrivacyModeSource.manual.description,
                                         isLocked: true, onDismiss: {}),
                      model: makeModel(onboarded: true), size: CGSize(width: 1000, height: 620), name: "31-overlay-solid")
+        await render(PrivacyOverlayView(style: .solid, title: "Locked while you were away", reason: PrivacyModeSource.away.description,
+                                        isLocked: true, onDismiss: {}),
+                     model: makeModel(onboarded: true), size: CGSize(width: 1000, height: 620), name: "32-overlay-away")
         let ended = AppModel(
             settings: SettingsStore(defaults: UserDefaults(suiteName: "PresenceSnapshots.\(UUID().uuidString)")!),
             cameraPermission: CameraPermissionManager(statusProvider: { .authorized }),
@@ -100,8 +120,26 @@ enum DebugSnapshots {
             notifications: NotificationPermissionManager(authorizer: NotificationAuthorizer(currentStatus: { .authorized }, requestAuthorization: {})),
             rules: RuleStore(defaults: UserDefaults(suiteName: suite)!),
             detector: ScriptedFaceDetector(),
-            overlayPresenter: SilentOverlayPresenter()
+            overlayPresenter: SilentOverlayPresenter(),
+            ownerFace: OwnerFace(store: InMemoryFaceTemplateStore())
         )
+    }
+
+    private static func driveToPresent(_ model: AppModel) async {
+        await model.monitor.start()
+        guard let detector = model.monitor.debugProvider as? ScriptedFaceDetector else { return }
+        var t: TimeInterval = 0
+        while t < 4 { detector.emit(1, at: t); t += 0.25 }
+        for _ in 0..<2000 { await Task.yield() }
+    }
+
+    private static func driveToAway(_ model: AppModel) async {
+        await model.monitor.start()
+        guard let detector = model.monitor.debugProvider as? ScriptedFaceDetector else { return }
+        var t: TimeInterval = 0
+        while t < 3 { detector.emit(1, at: t); t += 0.25 }
+        while t < 6 { detector.emit(0, at: t); t += 0.25 }
+        for _ in 0..<2000 { await Task.yield() }
     }
 
     private static func driveToAdditionalPerson(_ model: AppModel) async {
@@ -117,6 +155,8 @@ enum DebugSnapshots {
         let root = view
             .environment(model)
             .tint(Theme.Palette.accent)
+            // Offscreen windows are never key, so controls would draw in their inactive grey.
+            .environment(\.controlActiveState, .key)
             .frame(width: size.width, height: size.height)
         let host = NSHostingView(rootView: root)
         host.frame = NSRect(origin: .zero, size: size)

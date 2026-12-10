@@ -19,6 +19,7 @@ final class AppModel {
     let notifier: NotificationManager
     let automation: AutomationController
     let beta: BetaPolicy
+    let ownerFace: OwnerFace
     /// The beta's end date has passed: monitoring is off and can't be turned on.
     private(set) var betaExpired = false
 
@@ -43,10 +44,13 @@ final class AppModel {
         overlayPresenter: PrivacyOverlayPresenting? = nil,
         authenticator: UserAuthenticating? = nil,
         beta: BetaPolicy = BetaPolicy(),
+        ownerFace: OwnerFace? = nil,
         now: @escaping @MainActor () -> Date = { .now }
     ) {
         self.beta = beta
         self.now = now
+        let ownerFace = ownerFace ?? OwnerFace()
+        self.ownerFace = ownerFace
         self.settings = settings
         self.cameraPermission = cameraPermission
         self.cameras = cameras
@@ -62,7 +66,8 @@ final class AppModel {
             settings: settings,
             permission: cameraPermission,
             eventLog: eventLog,
-            powerState: { [power] in power.state }
+            powerState: { [power] in power.state },
+            ownerTemplates: { [ownerFace] in ownerFace.templates }
         )
         let privacyMode = PrivacyModeController(
             settings: settings,
@@ -104,6 +109,9 @@ final class AppModel {
                 self.eventLog.applyRetention(new.historyRetention)
             }
             Task { await self.monitor.settingsChanged(from: old, to: new) }
+        }
+        ownerFace.onChange = { [weak self] in
+            self?.monitor.ownerFaceChanged()
         }
         TerminationGuard.blocksQuit = { [weak self] in self?.privacyMode.isLocked ?? false }
         monitor.conditionHandler = { [weak self] old, new in

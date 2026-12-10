@@ -54,6 +54,13 @@ struct DetectionStateMachine: Sendable {
     private var crowdStreak = Streak()  // ≥ 2 faces
     private var occupiedStreak = Streak()  // a face, or a person sitting close
     private var emptyStreak = Streak()     // nobody: no face and no nearby body
+    /// With owner recognition: when the owner's face was last seen, and whether
+    /// someone else's face has been seen since.
+    private var lastOwnerSeen: TimeInterval?
+    private var strangerSinceOwner = false
+    /// How long after the owner's face was last seen a body near the camera still
+    /// counts as the owner (looking down at a phone, turned to a second screen).
+    static let ownerBodyGrace: TimeInterval = 120
 
     init(configuration: DetectionConfiguration) {
         self.configuration = configuration
@@ -67,8 +74,19 @@ struct DetectionStateMachine: Sendable {
         // of the time is never declared away, but a stray blip can't hold it off.
         // Presence is confirmed by faces only. Absence needs no face *and* no person
         // sitting close, so looking down or turning away never counts as leaving.
-        if sample.faceCount >= 1 { faceStreak.record(now, tolerance: tolerance) }
-        if sample.faceCount >= 1 || sample.personNearby {
+        // With owner recognition on, only the owner's face counts as the user, and a
+        // body close to the camera counts only while no face is visible: someone else
+        // sitting down never keeps the screen open.
+        let userSeen = Self.userSeen(in: sample)
+        if sample.ownerInView == true {
+            lastOwnerSeen = now
+            strangerSinceOwner = false
+        } else if sample.ownerInView == false && sample.faceCount >= 1 {
+            strangerSinceOwner = true
+        }
+        let bodyCounts = sample.personNearby && bodyIsUser(at: now, sample: sample)
+        if userSeen { faceStreak.record(now, tolerance: tolerance) }
+        if userSeen || bodyCounts {
             occupiedStreak.record(now, tolerance: tolerance)
             if occupiedStreak.sustainedDuration(at: now, tolerance: tolerance) >= configuration.absenceResetDuration {
                 emptyStreak.reset()
@@ -94,6 +112,12 @@ struct DetectionStateMachine: Sendable {
             && crowdStreak.sustainedDuration(at: now, tolerance: tolerance) >= config.confirmationDuration
         let presenceConfirmed = faceStreak.sustainedDuration(at: now, tolerance: tolerance) >= config.confirmationDuration
         let absenceConfirmed = emptyStreak.sustainedDuration(at: now, tolerance: tolerance) >= config.absenceTimeout
+        let userSeen = Self.userSeen(in: sample)
+
+        // The owner has gone, whoever else is in view: that's away, so the cover goes up.
+        if sample.ownerInView != nil && config.presenceDetectionEnabled && absenceConfirmed {
+            return .away
+        }
 
         if case .additionalPeople(let count) = condition {
             // Stay until no second face has been seen for the confirmation duration.
@@ -115,16 +139,30 @@ struct DetectionStateMachine: Sendable {
 
         switch condition {
         case .searching:
-            if presenceConfirmed && sample.faceCount >= 1 { return .present }
+            if presenceConfirmed && userSeen { return .present }
             if absenceConfirmed { return .away }
         case .present:
             if absenceConfirmed { return .away }
         case .away:
-            if presenceConfirmed && sample.faceCount >= 1 { return .present }
+            if presenceConfirmed && userSeen { return .present }
         case .additionalPeople:
             break
         }
         return condition
+    }
+
+    /// Whether a body close to the camera, with no face visible, is the user. Without
+    /// recognition it always is. With it, only if the owner was the last face seen:
+    /// once anyone else's face has appeared, a body could be theirs.
+    private func bodyIsUser(at now: TimeInterval, sample: DetectionSample) -> Bool {
+        guard sample.ownerInView != nil else { return true }
+        guard sample.faceCount == 0, !strangerSinceOwner, let lastOwnerSeen else { return false }
+        return now - lastOwnerSeen <= Self.ownerBodyGrace
+    }
+
+    /// Whether the user is in this frame: the owner when recognition is on, else any face.
+    static func userSeen(in sample: DetectionSample) -> Bool {
+        sample.ownerInView ?? (sample.faceCount >= 1)
     }
 
     static func events(from old: DetectedCondition, to new: DetectedCondition) -> [PresenceEvent.Kind] {

@@ -3,68 +3,6 @@ import Observation
 import os
 import Vision
 
-/// A short, user-started camera check used during onboarding. It counts faces and
-/// reports where they are so a preview can draw boxes. Video appears on screen only
-/// if the user chooses the live preview; frames are never stored.
-@MainActor
-@Observable
-final class CameraTestSession {
-    enum State: Equatable {
-        case idle
-        case starting
-        case running
-        case failed(String)
-    }
-
-    private(set) var state: State = .idle
-    private(set) var faceCount = 0
-    /// Face bounds in Vision's normalised coordinates (origin bottom-left).
-    private(set) var faceBounds: [CGRect] = []
-    /// Whether the user opted into seeing the video.
-    private(set) var showsVideo = false
-
-    @ObservationIgnored private let pipeline = CameraTestPipeline()
-
-    /// The capture session, for a preview layer. Only meaningful while running.
-    var captureSession: AVCaptureSession { pipeline.session }
-
-    func start(cameraID: String?, sensitivity: DetectionSensitivity, showVideo: Bool) async {
-        guard state != .running, state != .starting else {
-            showsVideo = showVideo
-            return
-        }
-        state = .starting
-        showsVideo = showVideo
-        pipeline.onFaces = { [weak self] bounds in
-            Task { @MainActor in
-                guard let self, self.state == .running else { return }
-                self.faceBounds = bounds
-                self.faceCount = bounds.count
-            }
-        }
-        do {
-            try await pipeline.start(cameraID: cameraID, sensitivity: sensitivity)
-            state = .running
-        } catch {
-            let failure = error as? DetectorFailure
-            state = .failed(failure.map { CameraUnavailableReason.message(for: $0) } ?? error.localizedDescription)
-        }
-    }
-
-    func setShowsVideo(_ show: Bool) {
-        showsVideo = show
-    }
-
-    func stop() async {
-        pipeline.onFaces = nil
-        await pipeline.stop()
-        state = .idle
-        faceCount = 0
-        faceBounds = []
-        showsVideo = false
-    }
-}
-
 extension CameraUnavailableReason {
     static func message(for failure: DetectorFailure) -> String {
         switch failure {
@@ -77,22 +15,42 @@ extension CameraUnavailableReason {
     }
 }
 
-/// Capture + Vision for the camera test. Session work on `sessionQueue`, frames on `videoQueue`.
+/// Capture + Vision for the face scan (and a simple face count). Session work on `sessionQueue`, frames on `videoQueue`.
 final class CameraTestPipeline: NSObject, @unchecked Sendable, AVCaptureVideoDataOutputSampleBufferDelegate {
     let session = AVCaptureSession()
 
     private let sessionQueue = DispatchQueue(label: "com.yourcompany.presence.cameratest.session")
     private let videoQueue = DispatchQueue(label: "com.yourcompany.presence.cameratest.video", qos: .userInitiated)
-    private let shared = OSAllocatedUnfairLock(initialState: (sensitivity: DetectionSensitivity.balanced, last: 0.0))
+    private let shared = OSAllocatedUnfairLock(initialState: (sensitivity: DetectionSensitivity.balanced, last: 0.0, enrolling: false))
     private let callback = OSAllocatedUnfairLock<(@Sendable ([CGRect]) -> Void)?>(initialState: nil)
+    private let enrollmentCallback = OSAllocatedUnfairLock<(@Sendable (EnrollmentFrame) -> Void)?>(initialState: nil)
+
+    /// What one analysed frame offers a face scan.
+    enum EnrollmentFrame: Sendable {
+        case noFace
+        case severalFaces
+        case tooFar
+        /// A face was found but couldn't be read, e.g. turned too far away.
+        case unclear
+        case face(FaceEmbedding)
+    }
+
+    /// Smallest face, as a share of the frame height, accepted for a scan.
+    static let minimumEnrollmentFaceHeight: CGFloat = 0.2
+
+    /// Set to scan a face instead of counting faces.
+    var onEnrollmentFrame: (@Sendable (EnrollmentFrame) -> Void)? {
+        get { enrollmentCallback.withLock { $0 } }
+        set { enrollmentCallback.withLock { $0 = newValue } }
+    }
 
     var onFaces: (@Sendable ([CGRect]) -> Void)? {
         get { callback.withLock { $0 } }
         set { callback.withLock { $0 = newValue } }
     }
 
-    func start(cameraID: String?, sensitivity: DetectionSensitivity) async throws {
-        shared.withLock { $0 = (sensitivity, 0) }
+    func start(cameraID: String?, sensitivity: DetectionSensitivity, enrolling: Bool = false) async throws {
+        shared.withLock { $0 = (sensitivity, 0, enrolling) }
         try await withCheckedThrowingContinuation { (resume: CheckedContinuation<Void, Error>) in
             sessionQueue.async {
                 do {
@@ -150,12 +108,17 @@ final class CameraTestPipeline: NSObject, @unchecked Sendable, AVCaptureVideoDat
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         let now = ProcessInfo.processInfo.systemUptime
         // A responsive 5 analyses per second for the test.
-        let sensitivity: DetectionSensitivity? = shared.withLock { state in
+        let frame: (sensitivity: DetectionSensitivity, enrolling: Bool)? = shared.withLock { state in
             guard now - state.last >= 0.2 else { return nil }
             state.last = now
-            return state.sensitivity
+            return (state.sensitivity, state.enrolling)
         }
-        guard let sensitivity, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        guard let frame, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        if frame.enrolling {
+            onEnrollmentFrame?(Self.enrollmentFrame(from: pixelBuffer))
+            return
+        }
+        let sensitivity = frame.sensitivity
         let request = VNDetectFaceRectanglesRequest()
         guard (try? VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up).perform([request])) != nil else { return }
         let thresholds = FaceFilter.thresholds(for: sensitivity)
@@ -163,5 +126,24 @@ final class CameraTestPipeline: NSObject, @unchecked Sendable, AVCaptureVideoDat
             .filter { $0.confidence >= thresholds.minimumConfidence && $0.boundingBox.height >= thresholds.minimumRelativeHeight }
             .map(\.boundingBox)
         onFaces?(bounds)
+    }
+}
+
+extension CameraTestPipeline {
+    /// Finds the one face in a frame and turns it into an embedding, in memory.
+    static func enrollmentFrame(from pixelBuffer: CVPixelBuffer) -> EnrollmentFrame {
+        let request = VNDetectFaceLandmarksRequest()
+        guard (try? VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up).perform([request])) != nil else {
+            return .unclear
+        }
+        let faces = (request.results ?? []).filter { $0.confidence >= 0.5 && $0.boundingBox.height >= 0.08 }
+        guard !faces.isEmpty else { return .noFace }
+        guard faces.count == 1, let face = faces.first else { return .severalFaces }
+        guard face.boundingBox.height >= minimumEnrollmentFaceHeight else { return .tooFar }
+        let size = CGSize(width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer))
+        guard let embedder = try? FaceEmbedder.shared(),
+              let points = FacePoints(face, imageSize: size),
+              let embedding = try? embedder.embedding(of: pixelBuffer, points: points) else { return .unclear }
+        return .face(embedding)
     }
 }

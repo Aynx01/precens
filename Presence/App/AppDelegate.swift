@@ -24,6 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await DetectorSelfTest.run() }
         } else if DebugSnapshots.isRequested {
             Task { await DebugSnapshots.run() }
+        } else if FaceRecognitionSelfTest.isRequested {
+            Task { await FaceRecognitionSelfTest.run() }
         }
         #endif
     }

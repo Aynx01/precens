@@ -40,6 +40,8 @@ final class MonitoringCoordinator {
     @ObservationIgnored private let settings: SettingsStore
     @ObservationIgnored private let permission: CameraPermissionManager
     @ObservationIgnored private let powerState: @MainActor () -> PowerState
+    /// The owner's enrolled face, or nil when none is set up.
+    @ObservationIgnored private let ownerTemplates: @MainActor () -> [FaceEmbedding]?
     @ObservationIgnored private let eventLog: EventLog
     @ObservationIgnored private var machine = DetectionStateMachine(configuration: DetectionConfiguration())
     @ObservationIgnored private var consumeTask: Task<Void, Never>?
@@ -53,8 +55,10 @@ final class MonitoringCoordinator {
         settings: SettingsStore,
         permission: CameraPermissionManager,
         eventLog: EventLog = EventLog(),
-        powerState: @escaping @MainActor () -> PowerState = { PowerState() }
+        powerState: @escaping @MainActor () -> PowerState = { PowerState() },
+        ownerTemplates: @escaping @MainActor () -> [FaceEmbedding]? = { nil }
     ) {
+        self.ownerTemplates = ownerTemplates
         self.eventLog = eventLog
         self.provider = provider
         self.settings = settings
@@ -143,6 +147,15 @@ final class MonitoringCoordinator {
         guard phase == .running else { return }
         applyDetectorConfiguration()
     }
+
+    /// The owner's face was set up, replaced or deleted.
+    func ownerFaceChanged() {
+        guard phase == .running else { return }
+        applyDetectorConfiguration()
+    }
+
+    /// Whether the running detector recognises the owner.
+    var recognizesOwner: Bool { detectorConfiguration().ownerTemplates != nil }
 
     // MARK: - Internals
 
@@ -249,7 +262,11 @@ final class MonitoringCoordinator {
         if powerState().shouldReduceWork(reduceOnBattery: s.reduceFrequencyOnBattery) {
             rate /= 2
         }
-        return DetectorConfiguration(cameraID: s.selectedCameraID, analysisInterval: 1 / rate, sensitivity: s.sensitivity)
+        var configuration = DetectorConfiguration(cameraID: s.selectedCameraID, analysisInterval: 1 / rate, sensitivity: s.sensitivity)
+        if s.recognizeOwner, s.presenceDetectionEnabled, let templates = ownerTemplates(), !templates.isEmpty {
+            configuration.ownerTemplates = templates
+        }
+        return configuration
     }
 
     private func machineConfiguration(for detector: DetectorConfiguration) -> DetectionConfiguration {

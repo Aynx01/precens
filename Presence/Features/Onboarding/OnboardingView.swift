@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum OnboardingStep: Int, CaseIterable, Identifiable {
-    case welcome, howItWorks, permission, cameraTest, rules, finish
+    case welcome, howItWorks, permission, faceSetup, rules, finish
 
     var id: Int { rawValue }
     var isFirst: Bool { self == .welcome }
@@ -15,7 +15,7 @@ struct OnboardingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var step: OnboardingStep
     @State private var startMonitoring = true
-    @State private var cameraTest = CameraTestSession()
+    @State private var faceScan = FaceEnrollmentSession()
 
     init(initialStep: OnboardingStep = .welcome) {
         _step = State(initialValue: initialStep)
@@ -53,9 +53,9 @@ struct OnboardingView: View {
         }
         .tint(Theme.Palette.accent)
         .onChange(of: step) { old, _ in
-            if old == .cameraTest { Task { await cameraTest.stop() } }
+            if old == .faceSetup { Task { await faceScan.stop() } }
         }
-        .onDisappear { Task { await cameraTest.stop() } }
+        .onDisappear { Task { await faceScan.stop() } }
     }
 
     @ViewBuilder
@@ -64,7 +64,7 @@ struct OnboardingView: View {
         case .welcome: WelcomeStep()
         case .howItWorks: HowItWorksStep()
         case .permission: PermissionStep()
-        case .cameraTest: CameraTestStep(session: cameraTest)
+        case .faceSetup: FaceSetupStep(session: faceScan)
         case .rules: RulesStep()
         case .finish: FinishStep(startMonitoring: $startMonitoring)
         }
@@ -116,7 +116,7 @@ struct OnboardingView: View {
         switch step {
         case .welcome: "Get Started"
         case .permission where model.cameraPermission.permission != .authorized: "Skip for Now"
-        case .cameraTest where model.cameraPermission.permission != .authorized: "Skip"
+        case .faceSetup where !model.ownerFace.isEnrolled: "Skip"
         case .finish: "Open Presence"
         default: "Continue"
         }
@@ -129,7 +129,7 @@ struct OnboardingView: View {
 
     private func finish(start: Bool) {
         Task {
-            await cameraTest.stop()
+            await faceScan.stop()
             model.settings.value.hasCompletedOnboarding = true
             if start, model.cameraPermission.permission == .authorized {
                 await model.startMonitoring()
@@ -228,13 +228,13 @@ private struct HowItWorksStep: View {
         ) {
             VStack(alignment: .leading, spacing: Theme.Spacing.l) {
                 Point(symbol: "checkmark.circle", title: "Processed",
-                      detail: "A few low-resolution frames per second are analysed in memory to count the faces in view.",
+                      detail: "A few low-resolution frames per second are analysed in memory to find faces and check whether one is yours.",
                       tone: .positive)
                 Point(symbol: "xmark.circle", title: "Never stored or sent",
                       detail: "No video, no images, no uploads. Only the time and type of each event, like “User left”, is kept on this Mac.",
                       tone: .alert)
-                Point(symbol: "person.crop.circle.badge.questionmark", title: "No recognition",
-                      detail: "Presence counts faces. It can't tell who someone is, or whether they're looking at your screen.")
+                Point(symbol: "person.crop.circle.badge.checkmark", title: "Recognises only you",
+                      detail: "If you set up your face, Presence can tell you from other people. It can't tell who anyone else is, or whether they're looking at your screen.")
             }
         }
     }
@@ -278,93 +278,28 @@ private struct PermissionStep: View {
     }
 }
 
-private struct CameraTestStep: View {
+private struct FaceSetupStep: View {
     @Environment(AppModel.self) private var model
-    let session: CameraTestSession
+    let session: FaceEnrollmentSession
 
     var body: some View {
         StepLayout(
-            symbol: "face.dashed",
-            title: "Try it out",
-            subtitle: "Run a short test to see what Presence detects. The live preview is optional and appears only in this window."
+            symbol: "faceid",
+            title: "Set up your face",
+            subtitle: "Presence learns your face so it knows you're the owner. When someone else sits at your Mac on their own, it hides your screen."
         ) {
             if model.cameraPermission.permission != .authorized {
-                Text("Camera access is needed to run the test. You can skip it and allow access later in Settings.")
+                Text("Camera access is needed to scan your face. You can skip this and set it up later in Detection.")
                     .foregroundStyle(.secondary)
             } else {
-                testArea
+                FaceScanView(session: session, diameter: 150)
+                Label("Presence keeps a set of numbers describing your face on this Mac, never a photo. It isn't uploaded or backed up. Delete it any time in Detection.",
+                      systemImage: "lock")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-
-    @ViewBuilder
-    private var testArea: some View {
-        switch session.state {
-        case .idle:
-            HStack(spacing: Theme.Spacing.s) {
-                Button { start(showVideo: false) } label: {
-                    Label("Count Faces Without Video", systemImage: "person.2")
-                }
-                .buttonStyle(.pill(.secondary, large: true))
-                Button { start(showVideo: true) } label: {
-                    Label("Show Live Preview", systemImage: "video")
-                }
-                .buttonStyle(.pill(.prominent, large: true))
-            }
-        case .starting:
-            ProgressView("Starting camera…")
-                .controlSize(.small)
-        case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle")
-                .foregroundStyle(Theme.Palette.alert)
-            Button("Try Again") { Task { await session.stop() } }
-                .buttonStyle(.pill)
-        case .running:
-            VStack(alignment: .leading, spacing: Theme.Spacing.m) {
-                if session.showsVideo {
-                    CameraPreviewView(session: session.captureSession, faceBounds: session.faceBounds)
-                        .frame(height: 210)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous).strokeBorder(Theme.Palette.border))
-                        .accessibilityLabel("Live camera preview")
-                }
-                HStack {
-                    StatusDot(tone: tone, pulsing: true, size: 7)
-                    Text(resultText)
-                        .font(.system(size: 14, weight: .medium))
-                        .contentTransition(.numericText())
-                        .animation(Theme.Motion.quick, value: session.faceCount)
-                    Spacer()
-                    Button(session.showsVideo ? "Hide Video" : "Show Video") {
-                        session.setShowsVideo(!session.showsVideo)
-                    }
-                    .buttonStyle(.pill)
-                    Button("Stop Test") { Task { await session.stop() } }
-                        .buttonStyle(.pill)
-                }
-            }
-        }
-    }
-
-    private var tone: StatusTone {
-        switch session.faceCount {
-        case 0: .attention
-        case 1: .positive
-        default: .alert
-        }
-    }
-
-    private var resultText: String {
-        switch session.faceCount {
-        case 0: "No face detected. Sit in front of the camera in good light."
-        case 1: "1 face detected. That's you."
-        default: "\(session.faceCount) faces detected."
-        }
-    }
-
-    private func start(showVideo: Bool) {
-        let settings = model.settings.value
-        Task { await session.start(cameraID: settings.selectedCameraID, sensitivity: settings.sensitivity, showVideo: showVideo) }
     }
 }
 

@@ -10,6 +10,9 @@ struct DetectionSample: Sendable, Equatable {
     /// was found: someone is sitting at the Mac looking down or away. Only keeps
     /// "away" from triggering; it never counts as a face or as a second person.
     var personNearby = false
+    /// Whether the Mac's owner is among the faces. `nil` when owner recognition is
+    /// off, and then every face counts as the user.
+    var ownerInView: Bool?
 }
 
 /// What a detector needs to know to run.
@@ -19,6 +22,8 @@ struct DetectorConfiguration: Sendable, Equatable {
     /// Minimum seconds between analysed frames.
     var analysisInterval: TimeInterval
     var sensitivity: DetectionSensitivity
+    /// The owner's enrolled face templates. `nil` turns owner recognition off.
+    var ownerTemplates: [FaceEmbedding]? = nil
 }
 
 enum DetectorFailure: Error, Sendable, Equatable {
