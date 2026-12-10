@@ -11,7 +11,7 @@ A Mac app that hides your screen when you step away, and when someone else sits 
   <a href="https://github.com/Aynx01/precens/releases/latest"><b>Download the beta</b></a>
 </p>
 
-![The Presence dashboard while you're at your Mac](docs/images/dashboard.png)
+![The Presence dashboard while you're at your Mac](docs/images/dashboard-dark.png)
 
 ## Why
 
